@@ -6,13 +6,15 @@ set -euo pipefail
 # ========================
 
 TENANT_ID=${1:-}
-VERSION=${2:-}
-DOMAIN=${3:-}
+BACKEND_TAG=${2:-}
+FRONTEND_TAG=${3:-}
+DOMAIN=${4:-}
 
 # Validação de parâmetros
-if [ -z "$TENANT_ID" ] || [ -z "$VERSION" ] || [ -z "$DOMAIN" ]; then
+if [ -z "$TENANT_ID" ] || [ -z "$BACKEND_TAG" ] || [ -z "$FRONTEND_TAG" ] || [ -z "$DOMAIN" ]; then
     echo "❌ Erro: Parâmetros insuficientes."
-    echo "Uso: $0 <TENANT_ID> <VERSION> <DOMAIN>"
+    echo "Uso: $0 <TENANT_ID> <BACKEND_TAG> <FRONTEND_TAG> <DOMAIN>"
+    echo "Exemplo: $0 villa_erp v1.0.0 v1.0.0 erpvilla.smartdataerp.com.br"
     exit 1
 fi
 
@@ -41,22 +43,36 @@ fi
 
 # 1. Validação Pré-Deploy
 echo "🔍 Validando imagens no registry..."
-for img in "erp-backend" "erp-frontend"; do
-    if ! docker manifest inspect ghcr.io/$GHCR_USER/$img:$VERSION > /dev/null 2>&1; then
-        echo "❌ ERRO: Imagem $img:$VERSION não encontrada no registry!"
-        exit 1
-    fi
-done
+BACKEND_IMAGE="ghcr.io/$GHCR_USER/cafe-backend:$BACKEND_TAG"
+FRONTEND_IMAGE="ghcr.io/$GHCR_USER/cafe-frontend:$FRONTEND_TAG"
+
+if ! docker manifest inspect $BACKEND_IMAGE > /dev/null 2>&1; then
+    echo "❌ ERRO: Imagem backend $BACKEND_IMAGE não encontrada no registry!"
+    exit 1
+fi
+
+if ! docker manifest inspect $FRONTEND_IMAGE > /dev/null 2>&1; then
+    echo "❌ ERRO: Imagem frontend $FRONTEND_IMAGE não encontrada no registry!"
+    exit 1
+fi
+
+echo "✅ Imagens validadas com sucesso"
+echo "   Backend: $BACKEND_IMAGE"
+echo "   Frontend: $FRONTEND_IMAGE"
 
 # 2. Preparação
 cd $CLIENT_DIR
 [ -f .version-atual ] && cp .version-atual .version-anterior || echo "none" > .version-anterior
 
 export TENANT_ID=$TENANT_ID
-export APP_VERSION=$VERSION
+export BACKEND_IMAGE=$BACKEND_IMAGE
+export FRONTEND_IMAGE=$FRONTEND_IMAGE
 export DOMAIN=$DOMAIN
 
-echo "📦 Iniciando deploy de $TENANT_ID para versão $VERSION..."
+echo "📦 Iniciando deploy de $TENANT_ID..."
+echo "   Backend: $BACKEND_TAG"
+echo "   Frontend: $FRONTEND_TAG"
+echo "   Domain: $DOMAIN"
 
 # 3. Execução
 docker compose pull
@@ -81,8 +97,9 @@ for i in {1..3}; do
 
     if [ $BE_OK -eq 1 ] && [ $FE_OK -eq 1 ]; then
         echo "✅ Healthcheck OK (Backend & Frontend) na tentativa $i"
-        echo $VERSION > .version-atual
-        echo "🎉 Deploy de $TENANT_ID ($VERSION) concluído com sucesso!"
+        echo "BACKEND=$BACKEND_IMAGE" > .version-atual
+        echo "FRONTEND=$FRONTEND_IMAGE" >> .version-atual
+        echo "🎉 Deploy de $TENANT_ID concluído com sucesso!"
         exit 0
     fi
     
@@ -92,11 +109,18 @@ done
 
 # 5. Rollback Automático
 echo "❌ FALHA NO HEALTHCHECK! Iniciando Rollback..."
-ROLLBACK_VERSION=$(cat .version-anterior)
-if [ "$ROLLBACK_VERSION" != "none" ]; then
-    export APP_VERSION=$ROLLBACK_VERSION
-    docker compose up -d --remove-orphans
-    echo "↩️  Rollback para versão $ROLLBACK_VERSION concluído"
+if [ -f .version-anterior ]; then
+    ROLLBACK_BACKEND=$(grep "^BACKEND=" .version-anterior | cut -d'=' -f2)
+    ROLLBACK_FRONTEND=$(grep "^FRONTEND=" .version-anterior | cut -d'=' -f2)
+    
+    if [ -n "$ROLLBACK_BACKEND" ] && [ -n "$ROLLBACK_FRONTEND" ]; then
+        export BACKEND_IMAGE=$ROLLBACK_BACKEND
+        export FRONTEND_IMAGE=$ROLLBACK_FRONTEND
+        docker compose up -d --remove-orphans
+        echo "↩️  Rollback para versão anterior concluído"
+    else
+        echo "⚠️  Nenhuma versão anterior disponível para rollback!"
+    fi
 else
     echo "⚠️  Nenhuma versão anterior disponível para rollback!"
 fi
