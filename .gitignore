@@ -1,0 +1,18 @@
+# Secrets
+tenants/*/.env
+*.env.local
+
+# Logs
+*.log
+version-atual
+version-anterior
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo

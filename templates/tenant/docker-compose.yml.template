@@ -1,0 +1,90 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:14
+    restart: always
+    env_file: .env
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - internal
+
+  backend:
+    image: ${BACKEND_IMAGE}
+    restart: always
+    stop_grace_period: 30s
+    stop_signal: SIGTERM
+    depends_on:
+      - db
+    env_file: .env
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/${DB_NAME}
+      SPRING_DATASOURCE_USERNAME: ${DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_FLYWAY_ENABLED: "true"
+      SERVER_PORT: 8080
+      TZ: America/Sao_Paulo
+      ERP_BASE_URL: ${ERP_BASE_URL}
+      APP_FRONTEND_URL: ${APP_FRONTEND_URL}
+      VILLA_BASE_URL: ${VILLA_BASE_URL}
+      ECOMMERCE_BASE_URL: ${ECOMMERCE_BASE_URL}
+      ANDROID_BASE_URL: ${ANDROID_BASE_URL}
+      SPRING_SECURITY_REQUIRE_SSL: "true"
+      SERVER_FORWARD_HEADERS_STRATEGY: NATIVE
+      SERVER_USE_FORWARD_HEADERS: "true"
+      SERVER_TOMCAT_REMOTE_IP_HEADER: x-forwarded-for
+      SERVER_TOMCAT_PROTOCOL_HEADER: x-forwarded-proto
+      SERVER_TOMCAT_INTERNAL_PROXIES: "10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|169\\.254\\.\\d{1,3}\\.\\d{1,3}|127\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.1[6-9]{1}\\.\\d{1,3}\\.\\d{1,3}|172\\.2[0-9]{1}\\.\\d{1,3}\\.\\d{1,3}|172\\.3[0-1]{1}\\.\\d{1,3}\\.\\d{1,3}"
+    volumes:
+      - ./uploads:/app/uploads
+    networks:
+      - internal
+      - traefik-public
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${TENANT_ID}-api.rule=Host(`${DOMAIN}`) && (PathPrefix(`/api`) || PathPrefix(`/oauth2`) || PathPrefix(`/login`) || PathPrefix(`/uploads`))"
+      - "traefik.http.services.${TENANT_ID}-api.loadbalancer.server.port=8080"
+      - "com.smartdata.tenant=${TENANT_ID}"
+
+  frontend:
+    image: ${FRONTEND_IMAGE}
+    restart: always
+    depends_on:
+      - backend
+    env_file: .env
+    environment:
+      VITE_BASE_API_URL: ${VITE_BASE_API_URL}
+    networks:
+      - internal
+      - traefik-public
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${TENANT_ID}-web.rule=Host(`${DOMAIN}`)"
+      - "traefik.http.services.${TENANT_ID}-web.loadbalancer.server.port=80"
+      - "traefik.http.routers.${TENANT_ID}-web.priority=1"
+
+networks:
+  internal:
+    driver: bridge
+  traefik-public:
+    external: true
+
+volumes:
+  postgres_data:
+    driver: local
